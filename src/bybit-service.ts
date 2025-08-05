@@ -1,0 +1,523 @@
+import crypto from 'crypto';
+import fetch from 'node-fetch';
+import dotenv from 'dotenv';
+import {
+  BybitConfig,
+  BybitResponse,
+  TickerData,
+  OrderbookData,
+  KlineData,
+  WalletBalance,
+  Position,
+  OrderRequest,
+  OrderResponse,
+  Order,
+  ApiKeyInfo,
+  InstrumentInfo
+} from './types.js';
+
+dotenv.config();
+
+export class BybitService {
+  private config: BybitConfig;
+  private baseUrl: string;
+
+  constructor() {
+    this.config = {
+      accessKey: process.env.ACCESS_KEY || '',
+      secretKey: process.env.SECRET_KEY || '',
+      demo: process.env.DEMO?.toLowerCase() === 'true',
+      testnet: process.env.TESTNET?.toLowerCase() === 'true'
+    };
+
+    // Determine base URL based on environment
+    if (this.config.demo) {
+      this.baseUrl = 'https://api-demo.bybit.com';
+      console.log('Using Demo environment: https://api-demo.bybit.com');
+    } else if (this.config.testnet) {
+      this.baseUrl = 'https://api-testnet.bybit.com';
+      console.log('Using Testnet environment: https://api-testnet.bybit.com');
+    } else {
+      this.baseUrl = 'https://api.bybit.com';
+      console.log('Using Production environment: https://api.bybit.com');
+    }
+
+    console.log(`Initialized Bybit Service - Demo: ${this.config.demo}, Testnet: ${this.config.testnet}`);
+  }
+
+  /**
+   * Make authenticated request to Bybit API
+   * This uses the EXACT same signature generation as your working Cloud Functions code
+   */
+  private async makeBybitRequest<T = any>(
+    endpoint: string,
+    method: 'GET' | 'POST' = 'GET',
+    params: any = {},
+    maxRetries: number = 3
+  ): Promise<BybitResponse<T> | { error: string; retCode?: number }> {
+    
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        const timestamp = Date.now().toString();
+        
+        // Create signature - EXACT same logic as your Cloud Functions
+        let queryString = '';
+        if (method === 'GET') {
+          const sortedParams = Object.keys(params)
+            .sort()
+            .map(key => `${key}=${params[key]}`)
+            .join('&');
+          queryString = sortedParams;
+        } else {
+          // For POST requests - exact Node.js JSON.stringify behavior
+          queryString = params && Object.keys(params).length > 0 
+            ? JSON.stringify(params) 
+            : '';
+        }
+
+        // Signature payload - exact same format as your Cloud Functions
+        const signaturePayload = timestamp + this.config.accessKey + queryString;
+        const signature = crypto
+          .createHmac('sha256', this.config.secretKey)
+          .update(signaturePayload)
+          .digest('hex');
+
+        const headers = {
+          'X-BAPI-API-KEY': this.config.accessKey,
+          'X-BAPI-SIGN': signature,
+          'X-BAPI-TIMESTAMP': timestamp,
+          'Content-Type': 'application/json',
+          'User-Agent': 'BybitMCP-Node/1.0'
+        };
+
+        const url = method === 'GET' && queryString
+          ? `${this.baseUrl}${endpoint}?${queryString}`
+          : `${this.baseUrl}${endpoint}`;
+
+        const requestOptions: any = {
+          method,
+          headers,
+          timeout: 10000
+        };
+
+        if (method === 'POST' && params && Object.keys(params).length > 0) {
+          requestOptions.body = JSON.stringify(params);
+        }
+
+        const response = await fetch(url, requestOptions);
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const data = await response.json() as BybitResponse<T>;
+
+        if (data.retCode === 0) {
+          return data;
+        } else {
+          console.error(`Bybit API error: ${data.retMsg} (Code: ${data.retCode})`);
+          return { error: data.retMsg, retCode: data.retCode };
+        }
+
+      } catch (error: any) {
+        if (attempt === maxRetries) {
+          console.error(`Request failed after ${maxRetries} attempts:`, error.message);
+          return { error: error.message };
+        } else {
+          console.warn(`Request attempt ${attempt} failed, retrying:`, error.message);
+          await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+        }
+      }
+    }
+
+    return { error: 'Max retries exceeded' };
+  }
+
+  // Market Data Methods
+  async getTickers(category: string, symbol: string): Promise<BybitResponse<{ list: TickerData[] }> | { error: string }> {
+    return this.makeBybitRequest('/v5/market/tickers', 'GET', { category, symbol });
+  }
+
+  async getOrderbook(category: string, symbol: string, limit: number = 50): Promise<BybitResponse<OrderbookData> | { error: string }> {
+    return this.makeBybitRequest('/v5/market/orderbook', 'GET', { category, symbol, limit });
+  }
+
+  async getKline(
+    category: string,
+    symbol: string,
+    interval: string,
+    start?: number,
+    end?: number,
+    limit: number = 200
+  ): Promise<BybitResponse<KlineData> | { error: string }> {
+    const params: any = { category, symbol, interval, limit };
+    if (start) params.start = start;
+    if (end) params.end = end;
+    return this.makeBybitRequest('/v5/market/kline', 'GET', params);
+  }
+
+  // Account Methods
+  async getWalletBalance(accountType: string, coin?: string): Promise<BybitResponse<{ list: WalletBalance[] }> | { error: string }> {
+    const params: any = { accountType };
+    if (coin) params.coin = coin;
+    return this.makeBybitRequest('/v5/account/wallet-balance', 'GET', params);
+  }
+
+  async getPositions(category: string, symbol?: string): Promise<BybitResponse<{ list: Position[] }> | { error: string }> {
+    const params: any = { category };
+    if (symbol) {
+      params.symbol = symbol;
+    } else {
+      // Add settleCoin for linear/inverse when no symbol specified
+      if (category === 'linear') {
+        params.settleCoin = 'USDT';
+      } else if (category === 'inverse') {
+        params.settleCoin = 'BTC';
+      }
+    }
+    return this.makeBybitRequest('/v5/position/list', 'GET', params);
+  }
+
+  async getApiKeyInformation(): Promise<BybitResponse<ApiKeyInfo> | { error: string }> {
+    return this.makeBybitRequest('/v5/user/query-api', 'GET', {});
+  }
+
+  // Trading Methods
+  async placeOrder(orderRequest: OrderRequest): Promise<BybitResponse<OrderResponse> | { error: string }> {
+    // Auto-detect position mode for futures trading if positionIdx not provided
+    if (['linear', 'inverse'].includes(orderRequest.category) && !orderRequest.positionIdx) {
+      console.log('Auto-detecting position mode for futures trading...');
+      
+      // Check current positions to determine position mode
+      const currentPositions = await this.getPositions(orderRequest.category, orderRequest.symbol);
+      
+      let detectedPositionIdx = '0'; // Default to one-way mode
+      
+      if ('result' in currentPositions && currentPositions.result.list.length > 0) {
+        // Check if we have separate long/short positions (hedge mode)
+        const positions = currentPositions.result.list;
+        const hasLongPosition = positions.some(p => p.side === 'Buy');
+        const hasShortPosition = positions.some(p => p.side === 'Sell');
+        
+        if (hasLongPosition || hasShortPosition) {
+          // Hedge mode detected - use appropriate position index
+          detectedPositionIdx = orderRequest.side === 'Buy' ? '1' : '2';
+          console.log(`Hedge mode detected, using positionIdx: ${detectedPositionIdx}`);
+        } else {
+          console.log('One-way mode detected, using positionIdx: 0');
+        }
+      } else {
+        console.log('No existing positions, defaulting to one-way mode (positionIdx: 0)');
+      }
+      
+      // Set the detected position index
+      orderRequest.positionIdx = detectedPositionIdx;
+    }
+    
+    // Validate positionIdx for futures trading (after auto-detection)
+    if (['linear', 'inverse'].includes(orderRequest.category)) {
+      if (!orderRequest.positionIdx || !['0', '1', '2'].includes(orderRequest.positionIdx)) {
+        return { error: 'Invalid positionIdx. Use 0 for one-way mode, 1 for long position, or 2 for short position in hedge mode' };
+      }
+    }
+
+    // Set defaults
+    const requestData = {
+      ...orderRequest,
+      timeInForce: orderRequest.timeInForce || (orderRequest.orderType === 'Market' ? 'IOC' : 'GTC'),
+      orderFilter: orderRequest.orderFilter || 'Order',
+      isLeverage: orderRequest.isLeverage || 0
+    };
+
+    // Remove positionIdx for spot trading
+    if (orderRequest.category === 'spot') {
+      delete requestData.positionIdx;
+    }
+
+    return this.makeBybitRequest('/v5/order/create', 'POST', requestData);
+  }
+
+  async cancelOrder(
+    category: string,
+    symbol: string,
+    orderId?: string,
+    orderLinkId?: string,
+    orderFilter?: string
+  ): Promise<BybitResponse<any> | { error: string }> {
+    const params: any = { category, symbol };
+    if (orderId) params.orderId = orderId;
+    if (orderLinkId) params.orderLinkId = orderLinkId;
+    if (orderFilter) params.orderFilter = orderFilter;
+    return this.makeBybitRequest('/v5/order/cancel', 'POST', params);
+  }
+
+  async getOrderHistory(
+    category: string,
+    symbol?: string,
+    orderId?: string,
+    orderLinkId?: string,
+    orderFilter?: string,
+    orderStatus?: string,
+    startTime?: number,
+    endTime?: number,
+    limit: number = 50
+  ): Promise<BybitResponse<{ list: Order[] }> | { error: string }> {
+    const params: any = { category, limit };
+    if (symbol) params.symbol = symbol;
+    if (orderId) params.orderId = orderId;
+    if (orderLinkId) params.orderLinkId = orderLinkId;
+    if (orderFilter) params.orderFilter = orderFilter;
+    if (orderStatus) params.orderStatus = orderStatus;
+    if (startTime) params.startTime = startTime;
+    if (endTime) params.endTime = endTime;
+    return this.makeBybitRequest('/v5/order/history', 'GET', params);
+  }
+
+  async getOpenOrders(
+    category: string,
+    symbol?: string,
+    orderId?: string,
+    orderLinkId?: string,
+    orderFilter?: string,
+    limit: number = 50
+  ): Promise<BybitResponse<{ list: Order[] }> | { error: string }> {
+    const params: any = { category, limit };
+    if (symbol) params.symbol = symbol;
+    if (orderId) params.orderId = orderId;
+    if (orderLinkId) params.orderLinkId = orderLinkId;
+    if (orderFilter) params.orderFilter = orderFilter;
+    return this.makeBybitRequest('/v5/order/realtime', 'GET', params);
+  }
+
+  // Position Management Methods
+  async setLeverage(
+    category: string,
+    symbol: string,
+    buyLeverage: string,
+    sellLeverage: string
+  ): Promise<BybitResponse<any> | { error: string }> {
+    return this.makeBybitRequest('/v5/position/set-leverage', 'POST', {
+      category,
+      symbol,
+      buyLeverage,
+      sellLeverage
+    });
+  }
+
+  async setTradingStop(
+    category: string,
+    symbol: string,
+    takeProfit?: string,
+    stopLoss?: string,
+    trailingStop?: string,
+    positionIdx?: number
+  ): Promise<BybitResponse<any> | { error: string }> {
+    const params: any = { category, symbol };
+    if (takeProfit) params.takeProfit = takeProfit;
+    if (stopLoss) params.stopLoss = stopLoss;
+    if (trailingStop) params.trailingStop = trailingStop;
+    if (positionIdx !== undefined) params.positionIdx = positionIdx;
+    return this.makeBybitRequest('/v5/position/trading-stop', 'POST', params);
+  }
+
+  async setMarginMode(
+    category: string,
+    symbol: string,
+    tradeMode: number,
+    buyLeverage: string,
+    sellLeverage: string
+  ): Promise<BybitResponse<any> | { error: string }> {
+    return this.makeBybitRequest('/v5/account/set-margin-mode', 'POST', {
+      category,
+      symbol,
+      tradeMode,
+      buyLeverage,
+      sellLeverage
+    });
+  }
+
+  // Utility Methods
+  async getInstrumentsInfo(
+    category: string,
+    symbol: string,
+    status?: string,
+    baseCoin?: string
+  ): Promise<BybitResponse<{ list: InstrumentInfo[] }> | { error: string }> {
+    const params: any = { category, symbol };
+    if (status) params.status = status;
+    if (baseCoin) params.baseCoin = baseCoin;
+    return this.makeBybitRequest('/v5/market/instruments-info', 'GET', params);
+  }
+
+  // Position Mode Detection
+  async detectPositionMode(
+    category: string,
+    symbol?: string
+  ): Promise<{
+    positionMode: 'one-way' | 'hedge';
+    recommendedPositionIdx: string;
+    explanation: string;
+    currentPositions: any[];
+  }> {
+    try {
+      // Get current positions
+      const currentPositions = await this.getPositions(category, symbol);
+      
+      if ('error' in currentPositions) {
+        return {
+          positionMode: 'one-way',
+          recommendedPositionIdx: '0',
+          explanation: `Could not check positions: ${currentPositions.error}. Defaulting to one-way mode.`,
+          currentPositions: []
+        };
+      }
+
+      const positions = currentPositions.result.list;
+      
+      if (positions.length === 0) {
+        return {
+          positionMode: 'one-way',
+          recommendedPositionIdx: '0',
+          explanation: 'No existing positions found. Defaulting to one-way mode (positionIdx: 0).',
+          currentPositions: []
+        };
+      }
+
+      // Check if we have separate long/short positions (hedge mode)
+      const hasLongPosition = positions.some(p => p.side === 'Buy' && parseFloat(p.size) > 0);
+      const hasShortPosition = positions.some(p => p.side === 'Sell' && parseFloat(p.size) > 0);
+      
+      if (hasLongPosition && hasShortPosition) {
+        return {
+          positionMode: 'hedge',
+          recommendedPositionIdx: '1', // Default to long for new orders
+          explanation: 'Hedge mode detected (both long and short positions exist). Use positionIdx: 1 for long, 2 for short.',
+          currentPositions: positions
+        };
+      } else if (hasLongPosition || hasShortPosition) {
+        // Check if positions have positionIdx > 0 (indicating hedge mode setup)
+        const hasHedgePositions = positions.some(p => p.positionIdx > 0);
+        
+        if (hasHedgePositions) {
+          return {
+            positionMode: 'hedge',
+            recommendedPositionIdx: '1',
+            explanation: 'Hedge mode detected (positions have positionIdx > 0). Use positionIdx: 1 for long, 2 for short.',
+            currentPositions: positions
+          };
+        } else {
+          return {
+            positionMode: 'one-way',
+            recommendedPositionIdx: '0',
+            explanation: 'One-way mode detected (single position type with positionIdx: 0).',
+            currentPositions: positions
+          };
+        }
+      } else {
+        return {
+          positionMode: 'one-way',
+          recommendedPositionIdx: '0',
+          explanation: 'One-way mode detected (no active positions, but account configured for one-way).',
+          currentPositions: positions
+        };
+      }
+
+    } catch (error: any) {
+      return {
+        positionMode: 'one-way',
+        recommendedPositionIdx: '0',
+        explanation: `Error detecting position mode: ${error.message}. Defaulting to one-way mode.`,
+        currentPositions: []
+      };
+    }
+  }
+
+  // Order Validation Methods
+  async validateOrderQuantity(
+    category: string,
+    symbol: string,
+    targetAmount: number,
+    currentPrice?: number
+  ): Promise<{ 
+    isValid: boolean; 
+    validatedQty: string; 
+    estimatedCost: string; 
+    adjustments: string[];
+    error?: string;
+  }> {
+    try {
+      // Get current price if not provided
+      let price = currentPrice;
+      if (!price) {
+        const ticker = await this.getTickers(category, symbol);
+        if ('error' in ticker) {
+          return { 
+            isValid: false, 
+            validatedQty: '0', 
+            estimatedCost: '0', 
+            adjustments: [],
+            error: `Failed to get price: ${ticker.error}` 
+          };
+        }
+        price = parseFloat(ticker.result.list[0].lastPrice);
+      }
+
+      // Get instrument info
+      const instrumentInfo = await this.getInstrumentsInfo(category, symbol);
+      if ('error' in instrumentInfo) {
+        return { 
+          isValid: false, 
+          validatedQty: '0', 
+          estimatedCost: '0', 
+          adjustments: [],
+          error: `Failed to get instrument info: ${instrumentInfo.error}` 
+        };
+      }
+
+      const instrument = instrumentInfo.result.list[0];
+      const lotSizeFilter = instrument.lotSizeFilter;
+      const minOrderQty = parseFloat(lotSizeFilter.minOrderQty);
+      const maxOrderQty = parseFloat(lotSizeFilter.maxOrderQty);
+      const qtyStep = parseFloat(lotSizeFilter.qtyStep);
+
+      const adjustments: string[] = [];
+      let rawOrderQty = targetAmount / price;
+
+      // Round to the nearest valid quantity step
+      let orderQty = Math.round(rawOrderQty / qtyStep) * qtyStep;
+
+      // Ensure it meets minimum requirements
+      if (orderQty < minOrderQty) {
+        orderQty = minOrderQty;
+        adjustments.push(`Adjusted to minimum quantity: ${orderQty}`);
+      }
+
+      // Ensure it doesn't exceed maximum
+      if (orderQty > maxOrderQty) {
+        orderQty = maxOrderQty;
+        adjustments.push(`Adjusted to maximum quantity: ${orderQty}`);
+      }
+
+      // Format to the correct decimal places based on qtyStep
+      const decimalPlaces = qtyStep.toString().split('.')[1]?.length || 0;
+      const validatedQty = orderQty.toFixed(decimalPlaces);
+      const estimatedCost = (orderQty * price).toFixed(2);
+
+      return {
+        isValid: true,
+        validatedQty,
+        estimatedCost,
+        adjustments,
+      };
+
+    } catch (error: any) {
+      return { 
+        isValid: false, 
+        validatedQty: '0', 
+        estimatedCost: '0', 
+        adjustments: [],
+        error: error.message 
+      };
+    }
+  }
+}
