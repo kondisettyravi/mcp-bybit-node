@@ -95,6 +95,7 @@ claude mcp add-json bybit-node '{
 
 3. **Trading Operations:**
    - `validate_order_quantity` - Validate order quantity against trading rules
+   - `calculate_position_size` - Calculate optimal position size based on risk management
    - `detect_position_mode` - Detect position mode and get recommended positionIdx
    - `place_order` - Execute order with automatic position mode detection
    - `cancel_order` - Cancel order
@@ -137,6 +138,19 @@ validate_order_quantity("linear", "ETHUSDT", 80)
 ```javascript
 // Place market buy order for ETHUSDT
 place_order("linear", "ETHUSDT", "Buy", "Market", "0.02", positionIdx="0")
+```
+
+### Calculate position size with risk management:
+```javascript
+// Calculate position size for 2% risk with $1000 balance
+calculate_position_size("linear", "ETHUSDT", 1000, 2, 3500, 3600, 10)
+// Returns: {
+//   recommendedQty: "0.57",
+//   riskAmount: 20,
+//   positionValue: 2052,
+//   takeProfitSuggestion: 3800,
+//   warnings: []
+// }
 ```
 
 ### Set leverage:

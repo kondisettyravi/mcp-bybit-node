@@ -550,6 +550,44 @@ class BybitMCPServer {
             required: ['category', 'symbol', 'buyLeverage', 'sellLeverage'],
           },
         },
+        {
+          name: 'calculate_position_size',
+          description: 'Calculate optimal position size based on risk management principles',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              category: {
+                type: 'string',
+                description: 'Category (linear, inverse)',
+              },
+              symbol: {
+                type: 'string',
+                description: 'Symbol (e.g., ETHUSDT)',
+              },
+              accountBalance: {
+                type: 'number',
+                description: 'Total account balance in USDT',
+              },
+              riskPercentage: {
+                type: 'number',
+                description: 'Risk percentage per trade (e.g., 2 for 2%)',
+              },
+              stopLossPrice: {
+                type: 'number',
+                description: 'Stop loss price',
+              },
+              currentPrice: {
+                type: 'number',
+                description: 'Current price (optional, will fetch if not provided)',
+              },
+              leverage: {
+                type: 'number',
+                description: 'Leverage to use (optional, defaults to 1x)',
+              },
+            },
+            required: ['category', 'symbol', 'accountBalance', 'riskPercentage', 'stopLossPrice'],
+          },
+        },
       ],
     }));
 
@@ -852,6 +890,26 @@ class BybitMCPServer {
               typedArgs.symbol,
               typedArgs.buyLeverage,
               typedArgs.sellLeverage
+            );
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(result, null, 2),
+                },
+              ],
+            };
+          }
+
+          case 'calculate_position_size': {
+            const result = await this.bybitService.calculatePositionSize(
+              typedArgs.category,
+              typedArgs.symbol,
+              typedArgs.accountBalance,
+              typedArgs.riskPercentage,
+              typedArgs.stopLossPrice,
+              typedArgs.currentPrice,
+              typedArgs.leverage
             );
             return {
               content: [
