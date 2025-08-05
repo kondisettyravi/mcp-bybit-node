@@ -102,6 +102,7 @@ claude mcp add-json bybit-node '{
    - `get_open_orders` - Get open orders
 
 4. **Position Management:**
+   - `set_leverage` - Set leverage for a specific symbol
    - `set_trading_stop` - Set trading stop
    - `set_margin_mode` - Set margin mode
 
@@ -136,6 +137,12 @@ validate_order_quantity("linear", "ETHUSDT", 80)
 ```javascript
 // Place market buy order for ETHUSDT
 place_order("linear", "ETHUSDT", "Buy", "Market", "0.02", positionIdx="0")
+```
+
+### Set leverage:
+```javascript
+// Set 10x leverage for ETHUSDT
+set_leverage("linear", "ETHUSDT", "10", "10")
 ```
 
 ### Check positions:

@@ -524,6 +524,32 @@ class BybitMCPServer {
             required: ['category'],
           },
         },
+        {
+          name: 'set_leverage',
+          description: 'Set leverage for a specific symbol',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              category: {
+                type: 'string',
+                description: 'Category (linear, inverse)',
+              },
+              symbol: {
+                type: 'string',
+                description: 'Symbol (e.g., ETHUSDT)',
+              },
+              buyLeverage: {
+                type: 'string',
+                description: 'Buy leverage (e.g., "10" for 10x)',
+              },
+              sellLeverage: {
+                type: 'string',
+                description: 'Sell leverage (e.g., "10" for 10x)',
+              },
+            },
+            required: ['category', 'symbol', 'buyLeverage', 'sellLeverage'],
+          },
+        },
       ],
     }));
 
@@ -809,6 +835,23 @@ class BybitMCPServer {
             const result = await this.bybitService.detectPositionMode(
               typedArgs.category,
               typedArgs.symbol
+            );
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(result, null, 2),
+                },
+              ],
+            };
+          }
+
+          case 'set_leverage': {
+            const result = await this.bybitService.setLeverage(
+              typedArgs.category,
+              typedArgs.symbol,
+              typedArgs.buyLeverage,
+              typedArgs.sellLeverage
             );
             return {
               content: [
