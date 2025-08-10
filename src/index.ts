@@ -588,6 +588,106 @@ class BybitMCPServer {
             required: ['category', 'symbol', 'accountBalance', 'riskPercentage', 'stopLossPrice'],
           },
         },
+        {
+          name: 'calculate_trailing_stop',
+          description: 'Calculate trailing stop loss with breakeven and profit protection',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              category: {
+                type: 'string',
+                description: 'Category (linear, inverse)',
+              },
+              symbol: {
+                type: 'string',
+                description: 'Symbol (e.g., ETHUSDT)',
+              },
+              entryPrice: {
+                type: 'number',
+                description: 'Entry price of the position',
+              },
+              currentPrice: {
+                type: 'number',
+                description: 'Current market price',
+              },
+              side: {
+                type: 'string',
+                description: 'Position side (Buy for long, Sell for short)',
+              },
+              initialStopLoss: {
+                type: 'number',
+                description: 'Initial stop loss price',
+              },
+              trailingDistance: {
+                type: 'number',
+                description: 'Trailing distance in price units',
+              },
+              breakevenTrigger: {
+                type: 'number',
+                description: 'Price distance from entry to activate breakeven protection (optional)',
+              },
+              profitProtectionTrigger: {
+                type: 'number',
+                description: 'Price distance from entry to activate profit protection (optional)',
+              },
+            },
+            required: ['category', 'symbol', 'entryPrice', 'currentPrice', 'side', 'initialStopLoss', 'trailingDistance'],
+          },
+        },
+        {
+          name: 'place_order_with_trailing_stop',
+          description: 'Place order with trailing stop loss',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              category: {
+                type: 'string',
+                description: 'Category (linear, inverse)',
+              },
+              symbol: {
+                type: 'string',
+                description: 'Symbol (e.g., ETHUSDT)',
+              },
+              side: {
+                type: 'string',
+                description: 'Order side (Buy, Sell)',
+              },
+              orderType: {
+                type: 'string',
+                description: 'Order type (Market, Limit)',
+              },
+              qty: {
+                type: 'string',
+                description: 'Order quantity',
+              },
+              price: {
+                type: 'string',
+                description: 'Order price (for limit orders)',
+              },
+              trailingStop: {
+                type: 'string',
+                description: 'Trailing stop distance',
+              },
+              activePrice: {
+                type: 'string',
+                description: 'Price at which trailing stop activates (optional)',
+              },
+              positionIdx: {
+                type: 'string',
+                description: 'Position index (optional, auto-detected if not provided)',
+              },
+              timeInForce: {
+                type: 'string',
+                description: 'Time in force (GTC, IOC, FOK)',
+              },
+              orderLinkId: {
+                type: 'string',
+                description: 'Order link ID (optional)',
+              },
+            },
+            required: ['category', 'symbol', 'side', 'orderType', 'qty', 'trailingStop'],
+          },
+        },
       ],
     }));
 
@@ -910,6 +1010,52 @@ class BybitMCPServer {
               typedArgs.stopLossPrice,
               typedArgs.currentPrice,
               typedArgs.leverage
+            );
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(result, null, 2),
+                },
+              ],
+            };
+          }
+
+          case 'calculate_trailing_stop': {
+            const result = await this.bybitService.calculateTrailingStop(
+              typedArgs.category,
+              typedArgs.symbol,
+              typedArgs.entryPrice,
+              typedArgs.currentPrice,
+              typedArgs.side,
+              typedArgs.initialStopLoss,
+              typedArgs.trailingDistance,
+              typedArgs.breakevenTrigger,
+              typedArgs.profitProtectionTrigger
+            );
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(result, null, 2),
+                },
+              ],
+            };
+          }
+
+          case 'place_order_with_trailing_stop': {
+            const result = await this.bybitService.placeOrderWithTrailingStop(
+              typedArgs.category,
+              typedArgs.symbol,
+              typedArgs.side,
+              typedArgs.orderType,
+              typedArgs.qty,
+              typedArgs.price,
+              typedArgs.trailingStop,
+              typedArgs.activePrice,
+              typedArgs.positionIdx,
+              typedArgs.timeInForce,
+              typedArgs.orderLinkId
             );
             return {
               content: [

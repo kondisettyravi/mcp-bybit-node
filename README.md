@@ -96,8 +96,10 @@ claude mcp add-json bybit-node '{
 3. **Trading Operations:**
    - `validate_order_quantity` - Validate order quantity against trading rules
    - `calculate_position_size` - Calculate optimal position size based on risk management
+   - `calculate_trailing_stop` - Calculate trailing stop loss with breakeven and profit protection
    - `detect_position_mode` - Detect position mode and get recommended positionIdx
    - `place_order` - Execute order with automatic position mode detection
+   - `place_order_with_trailing_stop` - Place order with built-in trailing stop loss
    - `cancel_order` - Cancel order
    - `get_order_history` - Get order history
    - `get_open_orders` - Get open orders
@@ -151,6 +153,30 @@ calculate_position_size("linear", "ETHUSDT", 1000, 2, 3500, 3600, 10)
 //   takeProfitSuggestion: 3800,
 //   warnings: []
 // }
+```
+
+### Calculate trailing stop loss with profit protection:
+```javascript
+// Calculate trailing stop for a long position
+calculate_trailing_stop("linear", "ETHUSDT", 3600, 3750, "Buy", 3500, 50)
+// Returns: {
+//   newStopLoss: 3700,
+//   trailingActivated: true,
+//   breakevenProtection: true,
+//   profitProtected: 0,
+//   recommendations: {
+//     shouldUpdateStop: true,
+//     protectionLevel: "breakeven",
+//     reasoning: "Breakeven protection activated - stop moved to entry price"
+//   }
+// }
+```
+
+### Place order with trailing stop loss:
+```javascript
+// Place market buy order with 50 USDT trailing stop
+place_order_with_trailing_stop("linear", "ETHUSDT", "Buy", "Market", "0.02", null, "50")
+// Returns: Order placed with automatic trailing stop that follows price movement
 ```
 
 ### Set leverage:

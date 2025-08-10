@@ -182,6 +182,96 @@ export class BybitService {
     return this.makeBybitRequest('/v5/user/query-api', 'GET', {});
   }
 
+  // Advanced Trading Methods
+  async placeOrderWithTrailingStop(
+    category: string,
+    symbol: string,
+    side: 'Buy' | 'Sell',
+    orderType: 'Market' | 'Limit',
+    qty: string,
+    price?: string,
+    trailingStop?: string,
+    activePrice?: string,
+    positionIdx?: string,
+    timeInForce?: string,
+    orderLinkId?: string
+  ): Promise<BybitResponse<OrderResponse> | { error: string }> {
+    // Auto-detect position mode for futures trading if positionIdx not provided
+    if (['linear', 'inverse'].includes(category) && !positionIdx) {
+      console.log('Auto-detecting position mode for futures trading...');
+      
+      // Check current positions to determine position mode
+      const currentPositions = await this.getPositions(category, symbol);
+      
+      let detectedPositionIdx = '0'; // Default to one-way mode
+      
+      if ('result' in currentPositions && currentPositions.result.list.length > 0) {
+        // Check if we have separate long/short positions (hedge mode)
+        const positions = currentPositions.result.list;
+        const hasLongPosition = positions.some(p => p.side === 'Buy');
+        const hasShortPosition = positions.some(p => p.side === 'Sell');
+        
+        if (hasLongPosition || hasShortPosition) {
+          // Hedge mode detected - use appropriate position index
+          detectedPositionIdx = side === 'Buy' ? '1' : '2';
+          console.log(`Hedge mode detected, using positionIdx: ${detectedPositionIdx}`);
+        } else {
+          console.log('One-way mode detected, using positionIdx: 0');
+        }
+      } else {
+        console.log('No existing positions, defaulting to one-way mode (positionIdx: 0)');
+      }
+      
+      positionIdx = detectedPositionIdx;
+    }
+
+    // Validate positionIdx for futures trading (after auto-detection)
+    if (['linear', 'inverse'].includes(category)) {
+      if (!positionIdx || !['0', '1', '2'].includes(positionIdx)) {
+        return { error: 'Invalid positionIdx. Use 0 for one-way mode, 1 for long position, or 2 for short position in hedge mode' };
+      }
+    }
+
+    // Build order request with trailing stop
+    const orderRequest: any = {
+      category,
+      symbol,
+      side,
+      orderType,
+      qty,
+      timeInForce: timeInForce || (orderType === 'Market' ? 'IOC' : 'GTC'),
+      orderFilter: 'Order',
+      isLeverage: 0
+    };
+
+    // Add price for limit orders
+    if (orderType === 'Limit' && price) {
+      orderRequest.price = price;
+    }
+
+    // Add trailing stop parameters
+    if (trailingStop) {
+      orderRequest.trailingStop = trailingStop;
+      
+      // Add active price if provided (price at which trailing stop activates)
+      if (activePrice) {
+        orderRequest.activePrice = activePrice;
+      }
+    }
+
+    // Add position index for futures
+    if (['linear', 'inverse'].includes(category)) {
+      orderRequest.positionIdx = positionIdx;
+    }
+
+    // Add order link ID if provided
+    if (orderLinkId) {
+      orderRequest.orderLinkId = orderLinkId;
+    }
+
+    return this.makeBybitRequest('/v5/order/create', 'POST', orderRequest);
+  }
+
   // Trading Methods
   async placeOrder(orderRequest: OrderRequest): Promise<BybitResponse<OrderResponse> | { error: string }> {
     // Auto-detect position mode for futures trading if positionIdx not provided
@@ -428,6 +518,231 @@ export class BybitService {
         recommendedPositionIdx: '0',
         explanation: `Error detecting position mode: ${error.message}. Defaulting to one-way mode.`,
         currentPositions: []
+      };
+    }
+  }
+
+  // Trailing Stop Loss Methods
+  async calculateTrailingStop(
+    category: string,
+    symbol: string,
+    entryPrice: number,
+    currentPrice: number,
+    side: 'Buy' | 'Sell',
+    initialStopLoss: number,
+    trailingDistance: number,
+    breakevenTrigger?: number,
+    profitProtectionTrigger?: number
+  ): Promise<{
+    newStopLoss: number;
+    trailingActivated: boolean;
+    breakevenProtection: boolean;
+    profitProtected: number;
+    unrealizedPnL: number;
+    unrealizedPnLPercentage: number;
+    recommendations: {
+      shouldUpdateStop: boolean;
+      newStopPrice: number;
+      protectionLevel: 'none' | 'breakeven' | 'profit';
+      reasoning: string;
+    };
+    calculations: {
+      priceMovement: number;
+      priceMovementPercentage: number;
+      stopLossMovement: number;
+      maxDrawdownProtection: number;
+      profitLocked: number;
+    };
+    warnings: string[];
+    error?: string;
+  }> {
+    try {
+      const warnings: string[] = [];
+      const isLong = side === 'Buy';
+      
+      // Validate inputs
+      if (trailingDistance <= 0) {
+        return {
+          newStopLoss: initialStopLoss,
+          trailingActivated: false,
+          breakevenProtection: false,
+          profitProtected: 0,
+          unrealizedPnL: 0,
+          unrealizedPnLPercentage: 0,
+          recommendations: {
+            shouldUpdateStop: false,
+            newStopPrice: initialStopLoss,
+            protectionLevel: 'none',
+            reasoning: 'Invalid trailing distance'
+          },
+          calculations: {
+            priceMovement: 0,
+            priceMovementPercentage: 0,
+            stopLossMovement: 0,
+            maxDrawdownProtection: 0,
+            profitLocked: 0
+          },
+          warnings: ['Trailing distance must be greater than 0'],
+          error: 'Invalid trailing distance'
+        };
+      }
+
+      // Calculate price movements
+      const priceMovement = isLong ? currentPrice - entryPrice : entryPrice - currentPrice;
+      const priceMovementPercentage = (priceMovement / entryPrice) * 100;
+      
+      // Calculate unrealized PnL
+      const unrealizedPnL = priceMovement;
+      const unrealizedPnLPercentage = priceMovementPercentage;
+
+      // Set default triggers if not provided
+      const breakevenTriggerDistance = breakevenTrigger || (Math.abs(entryPrice - initialStopLoss) * 1.5);
+      const profitProtectionTriggerDistance = profitProtectionTrigger || (Math.abs(entryPrice - initialStopLoss) * 2.0);
+
+      let newStopLoss = initialStopLoss;
+      let trailingActivated = false;
+      let breakevenProtection = false;
+      let profitProtected = 0;
+      let protectionLevel: 'none' | 'breakeven' | 'profit' = 'none';
+      let reasoning = 'No trailing conditions met';
+
+      // Check if price has moved favorably enough to activate trailing
+      const favorableMovement = isLong ? currentPrice > entryPrice : currentPrice < entryPrice;
+      
+      if (favorableMovement) {
+        // Calculate potential new stop loss based on trailing distance
+        const potentialNewStop = isLong 
+          ? currentPrice - trailingDistance
+          : currentPrice + trailingDistance;
+
+        // Only move stop loss if it's better than current stop
+        const shouldMoveStop = isLong 
+          ? potentialNewStop > initialStopLoss
+          : potentialNewStop < initialStopLoss;
+
+        if (shouldMoveStop) {
+          newStopLoss = potentialNewStop;
+          trailingActivated = true;
+
+          // Check for breakeven protection
+          const breakevenReached = isLong 
+            ? currentPrice >= entryPrice + breakevenTriggerDistance
+            : currentPrice <= entryPrice - breakevenTriggerDistance;
+
+          if (breakevenReached) {
+            const breakevenStop = entryPrice; // Move stop to breakeven
+            if (isLong ? breakevenStop > newStopLoss : breakevenStop < newStopLoss) {
+              newStopLoss = breakevenStop;
+              breakevenProtection = true;
+              protectionLevel = 'breakeven';
+              reasoning = 'Breakeven protection activated - stop moved to entry price';
+            }
+          }
+
+          // Check for profit protection
+          const profitProtectionReached = isLong 
+            ? currentPrice >= entryPrice + profitProtectionTriggerDistance
+            : currentPrice <= entryPrice - profitProtectionTriggerDistance;
+
+          if (profitProtectionReached) {
+            const profitProtectionStop = isLong 
+              ? entryPrice + (profitProtectionTriggerDistance * 0.5) // Lock in 50% of the trigger distance as profit
+              : entryPrice - (profitProtectionTriggerDistance * 0.5);
+            
+            if (isLong ? profitProtectionStop > newStopLoss : profitProtectionStop < newStopLoss) {
+              newStopLoss = profitProtectionStop;
+              profitProtected = Math.abs(profitProtectionStop - entryPrice);
+              protectionLevel = 'profit';
+              reasoning = `Profit protection activated - locking in ${profitProtected.toFixed(2)} profit`;
+            }
+          }
+
+          if (protectionLevel === 'none') {
+            reasoning = `Trailing stop activated - following price with ${trailingDistance} distance`;
+          }
+        } else {
+          reasoning = 'Price moved favorably but not enough to improve stop loss';
+        }
+      } else {
+        reasoning = 'Price has not moved favorably - maintaining original stop loss';
+      }
+
+      // Calculate additional metrics
+      const stopLossMovement = Math.abs(newStopLoss - initialStopLoss);
+      const maxDrawdownProtection = Math.abs(currentPrice - newStopLoss);
+      const profitLocked = Math.max(0, isLong ? newStopLoss - entryPrice : entryPrice - newStopLoss);
+
+      // Add warnings for risk management
+      if (unrealizedPnLPercentage < -5) {
+        warnings.push('Position is down more than 5% - consider reviewing strategy');
+      }
+
+      if (trailingDistance > Math.abs(entryPrice - initialStopLoss) * 2) {
+        warnings.push('Trailing distance is very large compared to initial risk - may give back too much profit');
+      }
+
+      if (Math.abs(unrealizedPnLPercentage) > 20) {
+        warnings.push('Large unrealized PnL - consider taking partial profits');
+      }
+
+      // Get instrument info for price formatting
+      const instrumentInfo = await this.getInstrumentsInfo(category, symbol);
+      if ('result' in instrumentInfo) {
+        const priceFilter = instrumentInfo.result.list[0].priceFilter;
+        const tickSize = parseFloat(priceFilter.tickSize);
+        const decimalPlaces = tickSize.toString().split('.')[1]?.length || 0;
+        
+        // Round new stop loss to valid tick size
+        newStopLoss = Math.round(newStopLoss / tickSize) * tickSize;
+        newStopLoss = parseFloat(newStopLoss.toFixed(decimalPlaces));
+      }
+
+      return {
+        newStopLoss,
+        trailingActivated,
+        breakevenProtection,
+        profitProtected,
+        unrealizedPnL,
+        unrealizedPnLPercentage,
+        recommendations: {
+          shouldUpdateStop: newStopLoss !== initialStopLoss,
+          newStopPrice: newStopLoss,
+          protectionLevel,
+          reasoning
+        },
+        calculations: {
+          priceMovement,
+          priceMovementPercentage,
+          stopLossMovement,
+          maxDrawdownProtection,
+          profitLocked
+        },
+        warnings
+      };
+
+    } catch (error: any) {
+      return {
+        newStopLoss: initialStopLoss,
+        trailingActivated: false,
+        breakevenProtection: false,
+        profitProtected: 0,
+        unrealizedPnL: 0,
+        unrealizedPnLPercentage: 0,
+        recommendations: {
+          shouldUpdateStop: false,
+          newStopPrice: initialStopLoss,
+          protectionLevel: 'none',
+          reasoning: 'Error calculating trailing stop'
+        },
+        calculations: {
+          priceMovement: 0,
+          priceMovementPercentage: 0,
+          stopLossMovement: 0,
+          maxDrawdownProtection: 0,
+          profitLocked: 0
+        },
+        warnings: [],
+        error: error.message
       };
     }
   }
