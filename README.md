@@ -2,6 +2,10 @@
 
 A Model Context Protocol (MCP) server for Bybit trading operations, built with Node.js and TypeScript.
 
+<a href="https://glama.ai/mcp/servers/@kondisettyravi/mcp-bybit-node">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/@kondisettyravi/mcp-bybit-node/badge" alt="Bybit Server MCP server" />
+</a>
+
 ## Features
 
 - ✅ **Perfect Authentication** - Uses exact Cloud Functions signature logic
